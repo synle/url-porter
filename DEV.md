@@ -4,7 +4,7 @@
 
 ## Setup and Runtime
 
-Use npm with the committed `package-lock.json`. `package.json` pins Node 20.19.1 through Volta. The repository-local coverage, PR-artifact, and release jobs select Node 20; the reusable build workflow owns its runtime separately.
+Use npm with the committed `package-lock.json`. `package.json` pins Node 20.19.1 through Volta. The repository-local coverage, PR-artifact, and release jobs select Node 24 and cache npm; the reusable build workflow owns its runtime separately.
 
 ```bash
 npm ci
