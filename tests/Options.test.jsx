@@ -108,7 +108,9 @@ describe("Options page", () => {
     await waitFor(() => expect(screen.queryByText("https://abc.test")).toBeTruthy());
     const homepageInputs = screen.queryAllByDisplayValue("https://home.test");
     if (homepageInputs.length > 0) {
-      fireEvent.change(homepageInputs[0], { target: { value: "https://new-home.test" } });
+      fireEvent.change(homepageInputs[0], {
+        target: { value: "https://new-home.test" },
+      });
       fireEvent.blur(homepageInputs[0]);
       await waitFor(() => expect(chrome.runtime.sendMessage).toHaveBeenCalled());
     }
@@ -265,14 +267,40 @@ describe("Options page", () => {
     const inputs = dialog.querySelectorAll('input[type="text"]');
     if (inputs.length >= 2) {
       fireEvent.change(inputs[0], { target: { value: "newalias" } });
-      fireEvent.change(inputs[1], { target: { value: "https://newdest.test" } });
+      fireEvent.change(inputs[1], {
+        target: { value: "https://newdest.test" },
+      });
       // Click the dialog's primary action (last button is typically Add/Save).
       const buttons = dialog.querySelectorAll("button");
       fireEvent.click(buttons[buttons.length - 1]);
       await waitFor(() =>
-        expect(chrome.runtime.sendMessage).toHaveBeenCalledWith({ type: "Myevent.updateConfig" }),
+        expect(chrome.runtime.sendMessage).toHaveBeenCalledWith({
+          type: "Myevent.updateConfig",
+        }),
       );
     }
+  });
+
+  it("rejects wildcard destination references without matching captures", async () => {
+    storageData.jsonConfig = [];
+    render(<Options />);
+    await waitFor(() => expect(storageData.jsonConfig).toEqual([]));
+    const fab = document.querySelector(".MuiFab-root");
+    fireEvent.click(fab);
+    const dialogTitle = await screen.findByText(/Add a Link/i);
+    const dialog = dialogTitle.closest('[role="dialog"]');
+    expect(screen.getByText(/A path segment containing/)).toBeTruthy();
+    const inputs = dialog.querySelectorAll('input[type="text"]');
+    fireEvent.change(inputs[0], { target: { value: "gh/path/*repo" } });
+    fireEvent.change(inputs[1], { target: { value: "https://github.com/$2" } });
+    const buttons = dialog.querySelectorAll("button");
+    fireEvent.click(buttons[buttons.length - 1]);
+
+    expect(await screen.findByText(/no matching wildcard/i)).toBeTruthy();
+    expect(storageData.jsonConfig).toEqual([]);
+    expect(chrome.runtime.sendMessage).not.toHaveBeenCalledWith({
+      type: "Myevent.updateConfig",
+    });
   });
 
   it("edits and saves a link through the Edit dialog", async () => {
@@ -285,11 +313,15 @@ describe("Options page", () => {
     const dialog = editTitle.closest('[role="dialog"]');
     const inputs = dialog.querySelectorAll('input[type="text"]');
     if (inputs.length >= 2) {
-      fireEvent.change(inputs[1], { target: { value: "https://updated.test" } });
+      fireEvent.change(inputs[1], {
+        target: { value: "https://updated.test" },
+      });
       const buttons = dialog.querySelectorAll("button");
       fireEvent.click(buttons[buttons.length - 1]);
       await waitFor(() =>
-        expect(chrome.runtime.sendMessage).toHaveBeenCalledWith({ type: "Myevent.updateConfig" }),
+        expect(chrome.runtime.sendMessage).toHaveBeenCalledWith({
+          type: "Myevent.updateConfig",
+        }),
       );
     }
   });
@@ -305,7 +337,9 @@ describe("Options page", () => {
     const buttons = dialog.querySelectorAll("button");
     fireEvent.click(buttons[buttons.length - 1]);
     await waitFor(() =>
-      expect(chrome.runtime.sendMessage).toHaveBeenCalledWith({ type: "Myevent.updateConfig" }),
+      expect(chrome.runtime.sendMessage).toHaveBeenCalledWith({
+        type: "Myevent.updateConfig",
+      }),
     );
   });
 
@@ -329,7 +363,9 @@ describe("Options page", () => {
     const buttons = dialog.querySelectorAll("button");
     fireEvent.click(buttons[buttons.length - 1]);
     await waitFor(() =>
-      expect(chrome.runtime.sendMessage).toHaveBeenCalledWith({ type: "Myevent.updateConfig" }),
+      expect(chrome.runtime.sendMessage).toHaveBeenCalledWith({
+        type: "Myevent.updateConfig",
+      }),
     );
   });
 
@@ -338,7 +374,9 @@ describe("Options page", () => {
     await waitFor(() => expect(screen.queryByText("https://abc.test")).toBeTruthy());
     const checkboxes = screen.getAllByRole("checkbox");
     fireEvent.click(checkboxes[0]); // select all
-    const massDeleteBtn = await screen.findByRole("button", { name: /Delete \(/i });
+    const massDeleteBtn = await screen.findByRole("button", {
+      name: /Delete \(/i,
+    });
     fireEvent.click(massDeleteBtn);
     const title = await screen
       .findByText(/Delete Multiple Links|Delete \d+|selected/i)
@@ -349,7 +387,9 @@ describe("Options page", () => {
         const buttons = dialog.querySelectorAll("button");
         fireEvent.click(buttons[buttons.length - 1]);
         await waitFor(() =>
-          expect(chrome.runtime.sendMessage).toHaveBeenCalledWith({ type: "Myevent.updateConfig" }),
+          expect(chrome.runtime.sendMessage).toHaveBeenCalledWith({
+            type: "Myevent.updateConfig",
+          }),
         );
       }
     }
@@ -364,7 +404,9 @@ describe("Options page", () => {
     const saveBtn = await screen.findByRole("button", { name: /^Save$/i });
     fireEvent.click(saveBtn);
     await waitFor(() =>
-      expect(chrome.runtime.sendMessage).toHaveBeenCalledWith({ type: "Myevent.updateConfig" }),
+      expect(chrome.runtime.sendMessage).toHaveBeenCalledWith({
+        type: "Myevent.updateConfig",
+      }),
     );
   });
 

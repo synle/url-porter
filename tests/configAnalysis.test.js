@@ -49,6 +49,21 @@ describe("findDuplicateAliases", () => {
     expect(result).toHaveLength(1);
   });
 
+  it("groups wildcard templates that differ only by capture labels", () => {
+    const result = findDuplicateAliases([
+      {
+        from: "gh/acme_context/*repo/*pr",
+        to: "https://github.com/acme/$1/pull/$2",
+      },
+      {
+        from: "gh/acme_context/*name/*number",
+        to: "https://github.com/acme/$1/pull/$2",
+      },
+    ]);
+    expect(result).toHaveLength(1);
+    expect(result[0].entries.map((entry) => entry.index)).toEqual([0, 1]);
+  });
+
   it("returns empty for empty or non-array input", () => {
     expect(findDuplicateAliases([])).toEqual([]);
     expect(findDuplicateAliases(null)).toEqual([]);
@@ -224,6 +239,23 @@ describe("checkBrokenLinks", () => {
       method: "HEAD",
       mode: "no-cors",
     });
+  });
+
+  it("skips wildcard destination templates during broken-link checks", async () => {
+    globalThis.fetch = vi.fn();
+    const onProgress = vi.fn();
+    const result = await checkBrokenLinks(
+      [
+        {
+          from: "gh/acme_context/*repo/*pr",
+          to: "https://github.com/acme/$1/pull/$2",
+        },
+      ],
+      onProgress,
+    );
+    expect(result).toEqual([]);
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+    expect(onProgress).toHaveBeenLastCalledWith(1, 1);
   });
 
   it("flags 404 responses as broken links", async () => {

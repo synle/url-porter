@@ -72,6 +72,10 @@ Full config format (Advanced Mode, export, import):
   "configs": [
     { "from": "fav", "to": "https://synle.github.io/fav/" },
     { "from": "plex", "to": "https://app.plex.tv/desktop/#!/" },
+    {
+      "from": "gh/acme_context/*repo/*pr",
+      "to": "https://github.com/acme/$1/pull/$2"
+    },
     ["google", "google.com"]
   ],
   "bookmarkRules": [],
@@ -84,6 +88,18 @@ Full config format (Advanced Mode, export, import):
   "statsLookbackMonths": 6
 }
 ```
+
+Wildcard templates use `*` in a source path segment and `$1` through `$9` in the destination. For example, `gh/acme_context/*repo/*pr` maps to `https://github.com/acme/$1/pull/$2`.
+
+Each path segment containing `*` creates one capture. Adjacent stars and adjacent letters, digits, `_`, or `-` labels collapse into one capture; labels do not match literally.
+
+Captured values must be safe single path segments. The first character must be a letter, number, `_`, or `-`; later characters may also include `.` or `~`. Slashes and query strings do not match.
+
+Every destination reference must have a matching capture. Templates support at most nine captures. Source patterns without destination references keep their existing static URL-filter behavior.
+
+Activate URL Porter’s `go` omnibox keyword to expand a bare route. Wildcard rules outrank static rules; earlier wildcard entries win when templates overlap.
+
+Wildcard templates are not mirrored into the bookmark folder or checked as fixed destination URLs.
 
 ## Development
 
@@ -117,16 +133,7 @@ With `npm run dev`, the extension auto-reloads on file changes.
 
 ### Scripts
 
-| Script             | Description                                                   |
-| ------------------ | ------------------------------------------------------------- |
-| `npm run dev`      | Build to `dist/` in watch mode                                |
-| `npm run build`    | One-off production build (also generates types)               |
-| `npm run bundle`   | Create `url-porter.zip` from `dist/`                          |
-| `npm run package`  | Build + bundle                                                |
-| `npm test`         | Run all tests with Vitest                                     |
-| `npm run lint`     | Oxlint                                                        |
-| `npm run format`   | Format code with oxfmt                                        |
-| `npm run validate` | Tests, lint, production build, then formatting (writes files) |
+For command descriptions, focused test guidance, and validation details, see [Commands in DEV.md](DEV.md#commands).
 
 ### Agent Skills
 

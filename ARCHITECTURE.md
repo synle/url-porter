@@ -46,14 +46,14 @@ README.md owns the full config example and current default values. The full obje
 | Input path                                       | Parsing and scope                                                                                                                    |
 | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
 | Remote sync in `src/components/SyncDialog.jsx`   | `jsonc-parser` accepts comments/trailing commas and requires `homepage` and `configs` properties. Applies only configs and homepage. |
-| `setConfig()` in `src/helpers/storage.js`        | Strips comments, uses `JSON.parse`, then stores structured configs.                                                                  |
+| `setConfig()` in `src/helpers/storage.js`        | Strips comments, uses `JSON.parse`, validates wildcard template references, then stores structured configs.                          |
 | Advanced Mode in `src/pages/options/Options.jsx` | Strips comments and uses `JSON.parse`; accepts the full object or a legacy plain configs array.                                      |
 | File import in `Options.jsx`                     | Strict `JSON.parse`; requires an object containing a `configs` array. Restores supported settings when present.                      |
 | JSON tree preview                                | Strict JSON parsing; remote-sync JSONC support does not extend to this viewer.                                                       |
 
 Remote sync serializes `configs` before passing them to `setConfig`, saves the homepage separately, then sends `Myevent.updateConfig`. The background worker reads structured storage and does not parse JSONC. The default sync URL is a build-time fallback; a nonempty saved URL wins.
 
-`configUtils.js` normalizes shapes and declarativeNetRequest filters. It adds `||` and `^` to `from`, and HTTP(S) prefixes to destinations when missing. It is the only current declaration-emission input in `tsconfig.json`.
+`configUtils.js` normalizes config shapes and static DNR filters. It compiles wildcard templates with destination references to `regexFilter` and `regexSubstitution` fields. See README.md → Configuration for user syntax. It is the only current declaration-emission input in `tsconfig.json`.
 
 ## Redirect and Bookmark Updates
 
@@ -62,17 +62,17 @@ Remote sync serializes `configs` before passing them to `setConfig`, saves the h
 In `src/background/background.js`, install, `Myevent.updateConfig`, and sync `jsonConfig` changes call `updateRedirectRules()`. `redirectUpdateQueue` chains `replaceRedirectRules()` to serialize the complete rebuild:
 
 1. Read current dynamic rules and remove their IDs.
-2. Read the latest stored config and normalize entries.
-3. Assign rule IDs and add main-frame redirects individually.
+2. Read the latest stored config and normalize static entries or compile wildcard templates.
+3. Assign rule IDs and priorities, then add main-frame redirects individually.
 4. Log a bad rule without abandoning remaining rules; contain rebuild failure so later queued updates can run.
 
-The queue prevents overlapping rebuilds from removing or adding each other's IDs. It is separate from bookmark scheduling; neither stored alias chains nor a sequential-only test substitutes for the concurrency boundary.
+Wildcard templates outrank static rules; earlier wildcard entries win when templates overlap. The omnibox expands templates through the same route resolver. The queue prevents overlapping rebuilds from removing or adding each other's IDs. It is separate from bookmark scheduling; neither stored alias chains nor a sequential-only test substitutes for the concurrency boundary.
 
 ### Bookmark Reconciliation
 
 `Myevent.updateConfig` and sync-storage changes schedule reconciliation after their redirect update completes. Status changes also schedule it. The bookmark scheduler debounces bursts, allows one scheduled reconciliation at a time, and records a follow-up request during an active run. Installation invokes reconciliation directly after its redirect update.
 
-`bookmarkUtils.js` mirrors aliases into the configurable root folder. It creates a missing root under Other Bookmarks and can reuse a matching root under the Bookmarks Bar. It preserves bookmark order, updates matching titles in place, appends new entries, keeps later title duplicates, and resolves alias chains.
+`bookmarkUtils.js` mirrors static aliases into the configurable root folder. It creates a missing root under Other Bookmarks and can reuse a matching root under the Bookmarks Bar. It preserves bookmark order, updates matching titles in place, appends new entries, keeps later title duplicates, and resolves alias chains. It skips wildcard templates because they do not identify one destination URL.
 
 Root reconciliation skips subfolders during alias deduplication and URL changes. Otherwise an alias sharing a managed folder's title can delete that folder or attempt to assign it a URL.
 
@@ -115,13 +115,13 @@ Selection context menus offer only **Format Selection as → syntax**. `selectio
 
 ## Supporting Modules
 
-| Module                                                                                                                               | Responsibility                                             |
-| ------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------- |
-| `src/helpers/configAnalysis.js`                                                                                                      | Config health checks: broken links, conflicts, duplicates. |
-| `src/helpers/historyUtils.js`                                                                                                        | Redirect edit history and retention.                       |
-| `src/helpers/historyStatsUtils.js`                                                                                                   | Browser history aggregation for Stats.                     |
-| `src/helpers/fieldHelpers.js`                                                                                                        | Shared form placeholders and helper text.                  |
-| `src/helpers/prUtils.js`, `githubRepoUtils.js`, `figmaMockUtils.js`, `jiraTicketUtils.js`, `googleDriveUtils.js`, `onedriveUtils.js` | Built-in bookmark buckets and related status handling.     |
+| Module                                                                                                                               | Responsibility                                                              |
+| ------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------- |
+| `src/helpers/configAnalysis.js`                                                                                                      | Config health checks: static links, wildcard duplicates, literal conflicts. |
+| `src/helpers/historyUtils.js`                                                                                                        | Redirect edit history and retention.                                        |
+| `src/helpers/historyStatsUtils.js`                                                                                                   | Browser history aggregation for Stats.                                      |
+| `src/helpers/fieldHelpers.js`                                                                                                        | Shared form placeholders and helper text.                                   |
+| `src/helpers/prUtils.js`, `githubRepoUtils.js`, `figmaMockUtils.js`, `jiraTicketUtils.js`, `googleDriveUtils.js`, `onedriveUtils.js` | Built-in bookmark buckets and related status handling.                      |
 
 ## Build and Extension Points
 

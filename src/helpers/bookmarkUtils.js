@@ -3,12 +3,18 @@
  *
  * Maintains a bookmark folder under "Other Bookmarks" that mirrors the current
  * redirect config. The folder name is configurable (defaults to "url-porter")
- * and stored in chrome.storage.local. Each config entry becomes a bookmark
- * with the alias as the title and the destination URL as the bookmark URL.
+ * and stored in chrome.storage.local. Static config entries become bookmarks;
+ * wildcard templates are excluded because they do not identify one destination URL.
  * Duplicate bookmarks (same title) are cleaned up — the later entry wins.
  */
 
-import { normalizeEntry, normalizeTo, stripAlias, sanitizeBookmarkTitle } from "./configUtils.js";
+import {
+  hasWildcardTemplate,
+  normalizeEntry,
+  normalizeTo,
+  stripAlias,
+  sanitizeBookmarkTitle,
+} from "./configUtils.js";
 import { getBookmarkFolderName } from "./storage.js";
 
 /**
@@ -199,9 +205,10 @@ export async function reconcileBookmarks(configEntries) {
     );
   }
 
-  // Build alias → raw `to` map for short link resolution
+  // Build the static alias → raw `to` map for short link resolution
+  const bookmarkEntries = entries.filter((entry) => !hasWildcardTemplate(entry.from, entry.to));
   const aliasToRawUrl = new Map();
-  for (const entry of entries) {
+  for (const entry of bookmarkEntries) {
     const alias = stripAlias(entry.from);
     if (alias) {
       aliasToRawUrl.set(alias, entry.to);
@@ -215,7 +222,7 @@ export async function reconcileBookmarks(configEntries) {
   // Build desired state: title → fully resolved URL
   console.log("[bookmarkUtils] reconcileBookmarks: resolving short links...");
   const desiredMap = new Map();
-  for (const entry of entries) {
+  for (const entry of bookmarkEntries) {
     const title = bookmarkTitleFromEntry(entry);
     if (title) {
       const resolvedUrl = resolveShortLink(entry.to, aliasToRawUrl);

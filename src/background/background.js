@@ -9,7 +9,13 @@
  */
 
 import "../content/diagnostics.js";
-import { normalizeEntriesForRedirect, normalizeEntry, stripAlias } from "../helpers/configUtils.js";
+import {
+  hasWildcardTemplate,
+  normalizeEntriesForRedirect,
+  normalizeEntry,
+  resolveWildcardDestination,
+  stripAlias,
+} from "../helpers/configUtils.js";
 import {
   getConfig,
   getBookmarkFolderName,
@@ -32,6 +38,9 @@ import "../content/format-detect.js";
 
 /** Shared local diagnostics; no timers or ports keep the worker alive. */
 const diagnostics = globalThis.UrlPorterDiagnostics;
+
+/** @type {number} Default DNR priority for rules without an explicit priority. */
+const DEFAULT_DNR_RULE_PRIORITY = 1;
 
 // --- Lifecycle ---
 
@@ -231,7 +240,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
 
 // --- Omnibox ---
 
-/** Provide autocomplete suggestions as the user types in the omnibox. */
+/** Suggest literal aliases and expand matching wildcard routes in the omnibox. */
 chrome.omnibox.onInputChanged.addListener(async (text, suggest) => {
   const raw = await getConfig();
   const query = text.toLowerCase().trim();
@@ -243,6 +252,15 @@ chrome.omnibox.onInputChanged.addListener(async (text, suggest) => {
     if (!entry) continue;
 
     const alias = stripAlias(entry.from);
+    const wildcardDestination = resolveWildcardDestination(entry.from, entry.to, text);
+    if (wildcardDestination) {
+      suggestions.push({
+        content: wildcardDestination,
+        description: `<match>${escapeXml(alias)}</match> &rarr; <url>${escapeXml(wildcardDestination)}</url>`,
+      });
+      continue;
+    }
+    if (hasWildcardTemplate(entry.from, entry.to)) continue;
     if (alias.toLowerCase().includes(query)) {
       suggestions.push({
         content: entry.to,
@@ -253,7 +271,7 @@ chrome.omnibox.onInputChanged.addListener(async (text, suggest) => {
   suggest(suggestions);
 });
 
-/** Navigate to the selected suggestion or the first matching alias. */
+/** Navigate to a selected suggestion, wildcard route, or literal alias. */
 chrome.omnibox.onInputEntered.addListener(async (text, disposition) => {
   let url = text;
 
@@ -265,6 +283,12 @@ chrome.omnibox.onInputEntered.addListener(async (text, disposition) => {
       const entry = normalizeEntry(item);
       if (!entry) continue;
       const alias = stripAlias(entry.from);
+      const wildcardDestination = resolveWildcardDestination(entry.from, entry.to, text);
+      if (wildcardDestination) {
+        url = wildcardDestination;
+        break;
+      }
+      if (hasWildcardTemplate(entry.from, entry.to)) continue;
       if (alias.toLowerCase().includes(query)) {
         url = entry.to;
         break;
@@ -320,17 +344,28 @@ async function replaceRedirectRules() {
     const raw = await getConfig();
     const configs = normalizeEntriesForRedirect(raw);
 
-    const rules = configs.map((config, index) => ({
-      id: index + 1,
-      condition: {
-        urlFilter: config.from,
-        resourceTypes: ["main_frame"],
-      },
-      action: {
-        type: "redirect",
-        redirect: { url: config.to },
-      },
-    }));
+    const rules = configs.map((config, index) => {
+      const condition = config.regexFilter
+        ? { regexFilter: config.regexFilter, resourceTypes: ["main_frame"] }
+        : { urlFilter: config.from, resourceTypes: ["main_frame"] };
+      const redirect = config.regexSubstitution
+        ? { regexSubstitution: config.regexSubstitution }
+        : { url: config.to };
+      // Templates outrank static aliases; earlier template entries win overlaps.
+      if (config.regexFilter) {
+        return {
+          id: index + 1,
+          priority: configs.length - index + DEFAULT_DNR_RULE_PRIORITY,
+          condition,
+          action: { type: "redirect", redirect },
+        };
+      }
+      return {
+        id: index + 1,
+        condition,
+        action: { type: "redirect", redirect },
+      };
+    });
 
     // Add rules one-by-one so a single bad rule doesn't break everything
     let added = 0;

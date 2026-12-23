@@ -99,7 +99,9 @@ describe("SyncDialog", () => {
       }`,
     });
     render(<SyncDialog open={true} onClose={() => {}} onSuccess={onSuccess} onError={() => {}} />);
-    fireEvent.click(await screen.findByRole("button", { name: /Sync Now/i }));
+    const syncUrlInput = await screen.findByRole("textbox");
+    await waitFor(() => expect(syncUrlInput.value).toBe("https://my.sync.example.com/config.json"));
+    fireEvent.click(screen.getByRole("button", { name: /Sync Now/i }));
     await waitFor(() => expect(onSuccess).toHaveBeenCalled());
     expect(globalThis.fetch).toHaveBeenCalledWith("https://my.sync.example.com/config.json", {
       method: "GET",
@@ -120,6 +122,29 @@ describe("SyncDialog", () => {
       homepage: "https://acme.example.com",
       configs: [{ from: "falcon", to: "https://falcon.example.com" }],
     });
+  });
+
+  it("rejects invalid wildcard templates before applying remote config", async () => {
+    const onClose = vi.fn();
+    const onError = vi.fn();
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      text: async () =>
+        JSON.stringify({
+          homepage: "https://home.example.com",
+          configs: [{ from: "gh/path/*repo", to: "https://github.com/$2" }],
+        }),
+    });
+    render(<SyncDialog open={true} onClose={onClose} onSuccess={() => {}} onError={onError} />);
+    fireEvent.click(await screen.findByRole("button", { name: /Sync Now/i }));
+
+    await waitFor(() =>
+      expect(onError).toHaveBeenCalledWith(expect.stringContaining("no matching wildcard")),
+    );
+    expect(onClose).not.toHaveBeenCalled();
+    expect(storageData.jsonConfig).toBeUndefined();
+    expect(storageData.homepageUrl).toBeUndefined();
+    expect(chrome.runtime.sendMessage).not.toHaveBeenCalled();
   });
 
   it("invokes onError with a JSONC parse message on malformed input", async () => {

@@ -5,6 +5,8 @@
  * Homepage URL, sync server URL, and history use `chrome.storage.local`.
  */
 
+import { validateWildcardEntries } from "./configUtils.js";
+
 /** Default sync server URL, overridable at build time via env var. */
 const DEFAULT_SYNC_URL =
   import.meta.env.VITE_DEFAULT_URL_PORTER_SYNC_SERVER_URL ||
@@ -49,7 +51,7 @@ export function stripJsonComments(jsonString) {
 }
 
 /**
- * Parse and persist config entries to sync storage.
+ * Parse, validate wildcard templates, and persist config entries to sync storage.
  * Accepts a JSON string (comments are stripped before parsing).
  *
  * @param {string} input_value - JSON string of config entries
@@ -67,6 +69,12 @@ export function setConfig(input_value) {
       jsonConfig = JSON.parse(cleanedJson);
     } catch (e) {
       reject("Invalid JSON: " + e.message);
+      return;
+    }
+
+    const wildcardError = validateWildcardEntries(jsonConfig);
+    if (wildcardError) {
+      reject(wildcardError);
       return;
     }
 

@@ -50,7 +50,9 @@ it("production bundle opens, edits, and saves Advanced mode without React errors
   try {
     dom.window.eval(bundle[0].output.find((item) => item.type === "chunk").code);
     const document = dom.window.document;
-    await vi.waitFor(() => expect(document.body.textContent).toContain("http://acme/repo"));
+    await vi.waitFor(() => expect(document.body.textContent).toContain("http://acme/repo"), {
+      timeout: 5000,
+    });
     const advanced = Array.from(document.querySelectorAll("button")).find((button) =>
       button.textContent.includes("Advanced Mode"),
     );

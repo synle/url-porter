@@ -2,14 +2,25 @@
 
 /**
  * @typedef {Object} ConfigEntry
- * @property {string} from - The URL filter pattern (e.g. "||example^")
- * @property {string} to - The destination URL (e.g. "https://example.com")
+ * @property {string} from - A static URL filter or wildcard route source
+ * @property {string} to - A destination URL or capture template (e.g. "https://example.com/$1")
+ */
+
+/**
+ * @typedef {ConfigEntry & {regexFilter?: string, regexSubstitution?: string}} RedirectConfigEntry
+ * A normalized redirect entry, with regex fields present for wildcard templates.
  */
 
 /**
  * @typedef {ConfigEntry | [string, string]} RawConfigEntry
  * A config entry in either object `{from, to}` or array `[from, to]` format.
  */
+
+/** @type {number} Maximum capture references supported by Chrome DNR substitutions. */
+const MAX_WILDCARD_CAPTURES = 9;
+
+/** @type {RegExp} Safe URL path-segment characters for wildcard captures. */
+const SAFE_WILDCARD_SEGMENT = /^[A-Za-z0-9_-][A-Za-z0-9._~-]*$/;
 
 /**
  * Normalize a single config entry to `{from, to}` object format.
@@ -41,8 +52,8 @@ export function normalizeEntries(entries) {
 }
 
 /**
- * Normalize the `from` field for use as a declarativeNetRequest urlFilter.
- * Ensures it starts with `||` and ends with `^`.
+ * Normalize a static `from` field for use as a declarativeNetRequest urlFilter.
+ * Ensures it starts with `||` and ends with `^`; wildcard templates compile separately.
  *
  * @param {string} from - The raw from value
  * @returns {string} Normalized urlFilter pattern
@@ -58,15 +69,281 @@ export function normalizeFrom(from) {
 }
 
 /**
- * Normalize the `to` field to ensure it has an http(s) protocol.
+ * Parse a wildcard route pattern into static path segments and captures.
+ * Each path segment containing `*` becomes one capture; adjacent stars and labels collapse.
+ * @param {string} from - Raw or normalized alias pattern
+ * @returns {{host: string, segments: Array<{type: "literal", value: string} | {type: "capture", index: number}>, captureCount: number} | {error: string} | null}
+ * Parsed route, an error, or null when the pattern has no wildcard
+ */
+function parseWildcardRoute(from) {
+  let pattern = String(from ?? "")
+    .replace(/[^\x20-\x7E]/g, "")
+    .trim()
+    .toLowerCase();
+  if (pattern.startsWith("||")) pattern = pattern.slice(2);
+  if (pattern.endsWith("^")) pattern = pattern.slice(0, -1);
+  if (!pattern.includes("*")) return null;
+
+  const slashIndex = pattern.indexOf("/");
+  const host = slashIndex < 0 ? pattern : pattern.slice(0, slashIndex);
+  const labels = host.split(".");
+  if (
+    host.includes("*") ||
+    !host ||
+    labels.some((label) => !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(label))
+  ) {
+    return { error: "Wildcard tokens must appear after a valid host." };
+  }
+  if (slashIndex < 0) return { error: "Wildcard tokens must appear in URL path segments." };
+
+  const rawSegments = pattern.slice(slashIndex + 1).split("/");
+  if (rawSegments.at(-1) === "") rawSegments.pop();
+  if (!rawSegments.length || rawSegments.some((segment) => !segment)) {
+    return { error: "Wildcard routes cannot contain empty path segments." };
+  }
+
+  let captureCount = 0;
+  const segments = [];
+  for (const segment of rawSegments) {
+    if (segment.includes("*")) {
+      if (!/^[a-z0-9_*-]+$/.test(segment)) {
+        return {
+          error:
+            "Wildcard path segments may contain only letters, numbers, underscores, hyphens, and stars.",
+        };
+      }
+      captureCount++;
+      segments.push({ type: "capture", index: captureCount });
+      continue;
+    }
+
+    if (!/^[a-z0-9._~-]+$/.test(segment)) {
+      return {
+        error: "Wildcard routes support only simple URL path segments.",
+      };
+    }
+    segments.push({ type: "literal", value: segment });
+  }
+
+  if (captureCount > MAX_WILDCARD_CAPTURES) {
+    return {
+      error: `Wildcard routes support at most ${MAX_WILDCARD_CAPTURES} captures.`,
+    };
+  }
+  return { host, segments, captureCount };
+}
+
+/**
+ * Convert a literal URL segment to a regex that preserves URL-filter case-insensitivity.
+ * @param {string} value - Literal segment text
+ * @returns {string} Regex-escaped, ASCII case-insensitive segment
+ */
+function escapeWildcardLiteral(value) {
+  return [...value]
+    .map((character) => {
+      if (/[a-z]/.test(character)) return `[${character}${character.toUpperCase()}]`;
+      return character.replace(/[.*+?^${}()|[\\]\\]/g, "\\$&");
+    })
+    .join("");
+}
+
+/**
+ * Build a Chrome DNR regex filter from a parsed wildcard route.
+ * @param {{host: string, segments: Array<{type: "literal", value: string} | {type: "capture", index: number}>}} route
+ * @returns {string} Regex filter with one capture group per wildcard path segment
+ */
+function buildWildcardRegexFilter(route) {
+  const hostPattern = route.host.split(".").map(escapeWildcardLiteral).join("\\.");
+  const pathPattern = route.segments
+    .map((segment) =>
+      segment.type === "capture"
+        ? "([A-Za-z0-9_-][A-Za-z0-9._~-]*)"
+        : escapeWildcardLiteral(segment.value),
+    )
+    .join("/");
+  return `^https?://(?:[A-Za-z0-9-]+\\.)*${hostPattern}(?::[0-9]+)?/${pathPattern}/?$`;
+}
+
+/**
+ * Normalize an HTTP(S) destination while preserving path case and capture placeholders.
+ * @param {string} to - Destination URL or host/path template
+ * @returns {string | null} Normalized HTTP(S) URL, or null when invalid
+ */
+function normalizeWildcardDestination(to) {
+  let value = String(to ?? "").trim();
+  if (!value) return null;
+  if (!/^https?:\/\//i.test(value)) value = `https://${value}`;
+
+  try {
+    const url = new URL(value);
+    if (!/^https?:$/.test(url.protocol) || !url.hostname || url.username || url.password)
+      return null;
+    if (url.host.includes("$")) return null;
+    return url.href;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Compile a wildcard route only when its destination uses numeric capture references.
+ * @param {string} from - Source route pattern
+ * @param {string} to - Destination URL template
+ * @returns {{valid: true, destination: string, regexFilter: string, regexSubstitution: string, route: object} | {valid: false, error: string} | null}
+ * Compiled route, validation error, or null for a static redirect
+ */
+function compileWildcardRoute(from, to) {
+  const references = [...String(to ?? "").matchAll(/\$(\d+)/g)].map((match) => Number(match[1]));
+  if (!hasWildcardTemplate(from, to)) return null;
+
+  const route = parseWildcardRoute(from);
+  if (!route)
+    return {
+      valid: false,
+      error: "Destination references require wildcard path segments.",
+    };
+  if ("error" in route) return { valid: false, error: route.error };
+
+  const unsupportedReference = references.find(
+    (reference) => reference < 1 || reference > MAX_WILDCARD_CAPTURES,
+  );
+  if (unsupportedReference !== undefined) {
+    return {
+      valid: false,
+      error: `Destination references must use $1 through $${MAX_WILDCARD_CAPTURES}.`,
+    };
+  }
+  const missingReference = references.find((reference) => reference > route.captureCount);
+  if (missingReference !== undefined) {
+    return {
+      valid: false,
+      error: `Destination reference $${missingReference} has no matching wildcard.`,
+    };
+  }
+
+  const destination = normalizeWildcardDestination(to);
+  if (!destination)
+    return {
+      valid: false,
+      error: "Wildcard destinations must be valid HTTP(S) URLs.",
+    };
+
+  return {
+    valid: true,
+    destination,
+    regexFilter: buildWildcardRegexFilter(route),
+    regexSubstitution: destination.replace(/\$(\d+)/g, (_match, reference) => `\\${reference}`),
+    route,
+  };
+}
+
+/**
+ * Check whether an entry uses wildcard captures in its destination template.
+ * @param {string} from - Source route pattern
+ * @param {string} to - Destination URL template
+ * @returns {boolean} Whether the entry uses dynamic path captures
+ */
+export function hasWildcardTemplate(from, to) {
+  return String(from ?? "").includes("*") && /\$(\d+)/.test(String(to ?? ""));
+}
+
+/**
+ * Validate a wildcard route and its destination references.
+ * @param {string} from - Source route pattern
+ * @param {string} to - Destination URL template
+ * @returns {string | null} Validation error or null when valid or static
+ */
+export function validateWildcardTemplate(from, to) {
+  const compiled = compileWildcardRoute(from, to);
+  return compiled && !compiled.valid ? compiled.error : null;
+}
+
+/**
+ * Validate wildcard templates in a config array before persistence.
+ * @param {RawConfigEntry[]} entries - Redirect config entries
+ * @returns {string | null} First indexed validation error, or null
+ */
+export function validateWildcardEntries(entries) {
+  if (!Array.isArray(entries)) return null;
+  for (let index = 0; index < entries.length; index++) {
+    const entry = normalizeEntry(entries[index]);
+    if (!entry) continue;
+    const error = validateWildcardTemplate(entry.from, entry.to);
+    if (error) return `Config entry ${index + 1}: ${error}`;
+  }
+  return null;
+}
+
+/**
+ * Match an omnibox route input against a wildcard template and expand its destination.
+ * @param {string} from - Source route pattern
+ * @param {string} to - Destination URL template
+ * @param {string} input - Bare route or HTTP(S) URL entered by the user
+ * @returns {string | null} Expanded URL, or null when input does not match
+ */
+export function resolveWildcardDestination(from, to, input) {
+  const compiled = compileWildcardRoute(from, to);
+  if (!compiled?.valid) return null;
+
+  let host;
+  let pathname;
+  const value = String(input ?? "").trim();
+  if (/^https?:\/\//i.test(value)) {
+    try {
+      const url = new URL(value);
+      if (url.search || url.hash) return null;
+      host = url.hostname.toLowerCase();
+      pathname = url.pathname;
+    } catch {
+      return null;
+    }
+  } else {
+    let routeInput = value;
+    if (routeInput.startsWith("||")) routeInput = routeInput.slice(2);
+    if (routeInput.endsWith("^")) routeInput = routeInput.slice(0, -1);
+    const slashIndex = routeInput.indexOf("/");
+    if (slashIndex < 0) return null;
+    host = routeInput.slice(0, slashIndex).toLowerCase();
+    pathname = `/${routeInput.slice(slashIndex + 1)}`;
+  }
+
+  if (host !== compiled.route.host && !host.endsWith(`.${compiled.route.host}`)) return null;
+  const inputSegments = pathname.split("/").slice(1);
+  if (inputSegments.at(-1) === "") inputSegments.pop();
+  if (inputSegments.length !== compiled.route.segments.length) return null;
+
+  const captures = [];
+  for (let index = 0; index < inputSegments.length; index++) {
+    const inputSegment = inputSegments[index];
+    const patternSegment = compiled.route.segments[index];
+    if (patternSegment.type === "capture") {
+      if (!SAFE_WILDCARD_SEGMENT.test(inputSegment)) return null;
+      captures.push(inputSegment);
+      continue;
+    }
+    if (inputSegment.toLowerCase() !== patternSegment.value) return null;
+  }
+
+  return compiled.destination.replace(
+    /\$(\d+)/g,
+    (_match, reference) => captures[Number(reference) - 1],
+  );
+}
+
+/**
+ * Normalize the `to` field to HTTP(S); preserve path case when it contains capture references.
  *
  * @param {string} to - The raw destination URL
  * @returns {string} URL with protocol prefix
  */
 export function normalizeTo(to) {
-  let result = String(to ?? "")
-    .trim()
-    .toLowerCase();
+  const raw = String(to ?? "").trim();
+  if (/\$\d+/.test(raw)) {
+    const normalizedTemplate = normalizeWildcardDestination(raw);
+    if (normalizedTemplate) return normalizedTemplate;
+  }
+
+  let result = raw.toLowerCase();
   if (!result.startsWith("http://") && !result.startsWith("https://")) {
     result = "https://" + result;
   }
@@ -74,16 +351,25 @@ export function normalizeTo(to) {
 }
 
 /**
- * Fully normalize a config entry for redirect rule consumption.
- * Normalizes the shape, `from` pattern, and `to` URL.
- * Returns null if the entry is invalid or has empty from/to.
- *
+ * Normalize a config entry and compile a wildcard destination template when present.
+ * Static entries retain their current URL-filter shape.
  * @param {RawConfigEntry} item - A config entry in any supported format
- * @returns {ConfigEntry | null} Fully normalized entry ready for redirect rules, or null
+ * @returns {RedirectConfigEntry | null} Normalized redirect data, or null when invalid
  */
 export function normalizeEntryForRedirect(item) {
   const entry = normalizeEntry(item);
   if (!entry) return null;
+
+  const wildcardTemplate = compileWildcardRoute(entry.from, entry.to);
+  if (wildcardTemplate) {
+    if (!wildcardTemplate.valid) return null;
+    return {
+      from: normalizeFrom(entry.from),
+      to: wildcardTemplate.destination,
+      regexFilter: wildcardTemplate.regexFilter,
+      regexSubstitution: wildcardTemplate.regexSubstitution,
+    };
+  }
 
   const from = normalizeFrom(entry.from);
   const to = normalizeTo(entry.to);
@@ -93,12 +379,11 @@ export function normalizeEntryForRedirect(item) {
 }
 
 /**
- * Normalize an array of raw config entries for redirect rule consumption.
- * Each entry gets full normalization (shape + from pattern + to URL).
- * Filters out any invalid entries.
+ * Normalize raw config entries for static filters or wildcard redirect templates.
+ * Filters out invalid entries and includes regex fields for valid capture templates.
  *
  * @param {RawConfigEntry[]} entries - Array of config entries in any supported format
- * @returns {ConfigEntry[]} Array of fully normalized entries ready for redirect rules
+ * @returns {RedirectConfigEntry[]} Array of fully normalized entries ready for redirect rules
  */
 export function normalizeEntriesForRedirect(entries) {
   if (!Array.isArray(entries)) return [];
@@ -152,13 +437,19 @@ export function validateAlias(value) {
 }
 
 /**
- * Clean a user-entered URL: trim, lowercase, and prepend https:// if no protocol.
+ * Clean a user-entered URL; preserve path case in capture templates and lowercase static URLs.
  *
  * @param {string} value - Raw user input
  * @returns {string} Cleaned URL with protocol
  */
 export function cleanUrl(value) {
-  let result = value.trim().toLowerCase();
+  const raw = String(value ?? "").trim();
+  if (/\$\d+/.test(raw)) {
+    const normalizedTemplate = normalizeWildcardDestination(raw);
+    if (normalizedTemplate) return normalizedTemplate;
+  }
+
+  let result = raw.toLowerCase();
   if (result && !result.startsWith("http://") && !result.startsWith("https://")) {
     result = "https://" + result;
   }
@@ -202,8 +493,8 @@ export function sanitizeBookmarkTitle(title) {
 }
 
 /**
- * Find an existing entry whose `from` field matches the given alias
- * (case-insensitive, after normalizing both sides with `normalizeFrom`).
+ * Find an existing entry with the same static alias or wildcard route shape.
+ * Wildcard label text does not affect route identity.
  *
  * @param {RawConfigEntry[]} entries - The current config entries (any format)
  * @param {string} alias - The alias to check (raw user input, will be normalized)
@@ -214,12 +505,20 @@ export function findDuplicateEntry(entries, alias, skipIndex = -1) {
   if (!Array.isArray(entries) || !alias) return null;
 
   const normalizedAlias = normalizeFrom(alias.trim()).toLowerCase();
+  const aliasRoute = parseWildcardRoute(alias);
+  const aliasRegexFilter =
+    aliasRoute && !("error" in aliasRoute) ? buildWildcardRegexFilter(aliasRoute) : null;
 
   for (let i = 0; i < entries.length; i++) {
     if (i === skipIndex) continue;
     const entry = normalizeEntry(entries[i]);
     if (!entry) continue;
-    if (normalizeFrom(entry.from).toLowerCase() === normalizedAlias) {
+    const existingTemplate = compileWildcardRoute(entry.from, entry.to);
+    const sameWildcardRoute =
+      aliasRegexFilter &&
+      existingTemplate?.valid &&
+      aliasRegexFilter === existingTemplate.regexFilter;
+    if (sameWildcardRoute || normalizeFrom(entry.from).toLowerCase() === normalizedAlias) {
       return { index: i, entry };
     }
   }

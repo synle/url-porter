@@ -381,6 +381,25 @@ describe("background — omnibox", () => {
     expect(last.some((s) => s.content === "https://github.com")).toBe(true);
   });
 
+  it("expands wildcard route suggestions and navigation", async () => {
+    storageData.jsonConfig = [
+      {
+        from: "gh/acme_context/*repo/*pr",
+        to: "https://github.com/acme/$1/pull/$2",
+      },
+    ];
+    const input = "gh/acme_context/Acme-Repo/42";
+    const destination = "https://github.com/acme/Acme-Repo/pull/42";
+    const suggest = vi.fn();
+
+    await listeners.omniboxInput[0](input, suggest);
+    expect(suggest.mock.calls.at(-1)[0]).toContainEqual(
+      expect.objectContaining({ content: destination }),
+    );
+    await listeners.omniboxEntered[0](input, "currentTab");
+    expect(chrome.tabs.update).toHaveBeenCalledWith({ url: destination });
+  });
+
   it("returns empty suggestions for empty input", async () => {
     storageData.jsonConfig = [{ from: "||gh^", to: "https://github.com" }];
     const suggest = vi.fn();
@@ -493,6 +512,28 @@ describe("background — updateRedirectRules", () => {
     // First call: remove old rules. Then per-rule adds.
     expect(chrome.declarativeNetRequest.updateDynamicRules).toHaveBeenCalled();
     expect(dynamicRules.length).toBe(2);
+  });
+
+  it("registers wildcard routes as capture-preserving regex redirects", async () => {
+    storageData.jsonConfig = [
+      { from: "gh", to: "https://github.com" },
+      {
+        from: "gh/acme_context/*repo/*pr",
+        to: "https://github.com/acme/$1/pull/$2",
+      },
+    ];
+    listeners.message[0]({ type: "Myevent.updateConfig" }, {}, () => {});
+    await vi.advanceTimersByTimeAsync(2000);
+
+    const rule = dynamicRules.find((candidate) => candidate.condition.regexFilter);
+    const staticRule = dynamicRules.find((candidate) => candidate.condition.urlFilter);
+    const match = new RegExp(rule.condition.regexFilter).exec(
+      "https://gh/acme_context/Acme-Repo/42",
+    );
+    expect(match?.slice(1)).toEqual(["Acme-Repo", "42"]);
+    expect(rule.condition.resourceTypes).toEqual(["main_frame"]);
+    expect(rule.priority).toBeGreaterThan(staticRule.priority ?? 1);
+    expect(rule.action.redirect.regexSubstitution).toBe("https://github.com/acme/\\1/pull/\\2");
   });
 
   it("serializes overlapping install, message, and storage refreshes without duplicate IDs", async () => {

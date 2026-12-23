@@ -104,6 +104,8 @@ import {
   cleanAlias,
   cleanUrl,
   validateAlias,
+  validateWildcardEntries,
+  validateWildcardTemplate,
 } from "../../helpers/configUtils.js";
 import {
   ALIAS_PLACEHOLDER,
@@ -306,7 +308,7 @@ function OptionsContent() {
   };
 
   /**
-   * Validates and adds a new redirect link in clean mode, checking for duplicates.
+   * Validates the alias and capture references, then adds a clean-mode redirect or prompts on duplicates.
    * @returns {Promise<void>}
    */
   const handleAddLink = async () => {
@@ -317,6 +319,11 @@ function OptionsContent() {
       return;
     }
     if (!linkTo.trim()) return;
+    const templateError = validateWildcardTemplate(linkFrom, linkTo);
+    if (templateError) {
+      showSnackbar(templateError, "error");
+      return;
+    }
 
     const duplicate = findDuplicateEntry(configEntries, linkFrom);
     if (duplicate) {
@@ -348,7 +355,7 @@ function OptionsContent() {
   };
 
   /**
-   * Saves an edited link after validating the alias and checking for duplicates.
+   * Validates an edited alias and its capture references before saving or prompting on duplicates.
    * @returns {Promise<void>}
    */
   const handleEditSave = async () => {
@@ -358,6 +365,12 @@ function OptionsContent() {
     if (aliasError) {
       showSnackbar(aliasError, "error");
       setEditFrom(cleanAlias(editFrom));
+      return;
+    }
+
+    const templateError = validateWildcardTemplate(editFrom, editTo);
+    if (templateError) {
+      showSnackbar(templateError, "error");
       return;
     }
 
@@ -452,7 +465,7 @@ function OptionsContent() {
   };
 
   /**
-   * Saves the raw JSON config from the advanced mode editor to storage.
+   * Validates and saves raw JSON config from the Advanced Mode editor.
    * @returns {Promise<void>}
    */
   const handleAdvancedSave = async () => {
@@ -460,6 +473,16 @@ function OptionsContent() {
       const { stripJsonComments } = await import("../../helpers/storage.js");
       const cleaned = stripJsonComments(editorContent);
       const data = JSON.parse(cleaned);
+      const entriesToValidate = Array.isArray(data)
+        ? data
+        : Array.isArray(data?.configs)
+          ? data.configs
+          : [];
+      const templateError = validateWildcardEntries(entriesToValidate);
+      if (templateError) {
+        showSnackbar(templateError, "error");
+        return;
+      }
 
       // Support both the full config object and a plain configs array for backwards compatibility
       if (Array.isArray(data)) {

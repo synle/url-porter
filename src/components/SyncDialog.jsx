@@ -17,6 +17,7 @@ import {
   isValidUrl,
   DEFAULT_SYNC_URL,
 } from "../helpers/storage.js";
+import { validateWildcardEntries } from "../helpers/configUtils.js";
 import { parse as parseJsonc, printParseErrorCode } from "jsonc-parser";
 
 /**
@@ -39,7 +40,7 @@ export default function SyncDialog({ open, onClose, onSuccess, onError }) {
   }, [open]);
 
   /**
-   * Validate the URL, fetch remote config (parsed as JSONC), and apply it to local storage.
+   * Validate the URL and wildcard templates, then apply fetched JSONC config to local storage.
    * @returns {Promise<void>}
    */
   const handleSyncSubmit = async () => {
@@ -55,7 +56,9 @@ export default function SyncDialog({ open, onClose, onSuccess, onError }) {
       if (!res.ok) throw new Error("Failed to sync settings from server");
 
       const parseErrors = [];
-      const ajaxResponse = parseJsonc(await res.text(), parseErrors, { allowTrailingComma: true });
+      const ajaxResponse = parseJsonc(await res.text(), parseErrors, {
+        allowTrailingComma: true,
+      });
       if (parseErrors.length) {
         const { error, offset } = parseErrors[0];
         throw new Error(`Invalid JSONC: ${printParseErrorCode(error)} at offset ${offset}`);
@@ -69,15 +72,23 @@ export default function SyncDialog({ open, onClose, onSuccess, onError }) {
         throw new Error("Invalid response format");
       }
 
+      const configs = ajaxResponse.configs ?? [];
+      const wildcardError = validateWildcardEntries(configs);
+      if (wildcardError) {
+        onError(wildcardError);
+        return;
+      }
+
       onClose();
 
-      await setConfig(JSON.stringify(ajaxResponse.configs ?? []));
+      await setConfig(JSON.stringify(configs));
       await saveHomepageUrl((ajaxResponse.homepage || "").trim());
       chrome.runtime.sendMessage({ type: "Myevent.updateConfig" });
 
       onSuccess(ajaxResponse);
     } catch (err) {
-      onError("Sync failed: " + err.message);
+      const message = err instanceof Error ? err.message : String(err);
+      onError("Sync failed: " + message);
     }
   };
 

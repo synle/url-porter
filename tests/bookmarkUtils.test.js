@@ -104,6 +104,19 @@ describe("bookmarkUtils", () => {
       expect(aliasA.url).toBe("https://aaa.com");
     });
 
+    it("does not mirror wildcard route templates as bookmarks", async () => {
+      const porter = addMockFolder("2", "url-porter");
+      await reconcileBookmarks([
+        {
+          from: "gh/acme_context/*repo/*pr",
+          to: "https://github.com/acme/$1/pull/$2",
+        },
+      ]);
+      expect(
+        mockBookmarks.filter((bookmark) => bookmark.parentId === porter.id && bookmark.url),
+      ).toEqual([]);
+    });
+
     it("filters out entries that fail normalization", async () => {
       const porter = addMockFolder("2", "url-porter");
       await reconcileBookmarks([{ from: "ok", to: "https://ok.com" }, null, "not-an-entry"]);

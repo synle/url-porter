@@ -18,7 +18,8 @@ describe("fieldHelpers", () => {
 
   it("exposes alias helper text that documents pattern syntax", () => {
     expect(ALIAS_HELPER_TEXT).toContain("||");
-    expect(ALIAS_HELPER_TEXT).toContain("^");
+    expect(ALIAS_HELPER_TEXT).toContain('segment containing "*" captures one value');
+    expect(ALIAS_HELPER_TEXT).toContain('"$1" through "$9"');
   });
 
   it("exposes a non-empty URL placeholder", () => {

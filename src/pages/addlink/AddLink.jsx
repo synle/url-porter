@@ -37,8 +37,13 @@ import {
   cleanAlias,
   cleanUrl,
   validateAlias,
+  validateWildcardTemplate,
 } from "../../helpers/configUtils.js";
-import { ALIAS_PLACEHOLDER, URL_PLACEHOLDER } from "../../helpers/fieldHelpers.js";
+import {
+  ALIAS_HELPER_TEXT,
+  ALIAS_PLACEHOLDER,
+  URL_PLACEHOLDER,
+} from "../../helpers/fieldHelpers.js";
 import { addHistoryEntry } from "../../helpers/historyUtils.js";
 import SyncDialog from "../../components/SyncDialog.jsx";
 
@@ -46,8 +51,16 @@ import SyncDialog from "../../components/SyncDialog.jsx";
 function AddLinkContent() {
   const [linkFrom, setLinkFrom] = useState("");
   const [linkTo, setLinkTo] = useState("");
-  const [snackbar, setSnackbar] = useState({ open: false, message: "", severity: "success" });
-  const [duplicateDialog, setDuplicateDialog] = useState({ open: false, index: -1, oldTo: "" });
+  const [snackbar, setSnackbar] = useState({
+    open: false,
+    message: "",
+    severity: "success",
+  });
+  const [duplicateDialog, setDuplicateDialog] = useState({
+    open: false,
+    index: -1,
+    oldTo: "",
+  });
   const [syncDialogOpen, setSyncDialogOpen] = useState(false);
   const fromInputRef = useRef(null);
 
@@ -75,7 +88,10 @@ function AddLinkContent() {
 
     // For popup: query the active tab to get current page URL
     try {
-      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      const [tab] = await chrome.tabs.query({
+        active: true,
+        currentWindow: true,
+      });
       if (
         tab?.url &&
         !tab.url.startsWith("chrome://") &&
@@ -101,7 +117,7 @@ function AddLinkContent() {
   }, []);
 
   /**
-   * Validates the form inputs and saves the new link, or prompts on duplicate.
+   * Validates the alias and capture references before saving or prompting on duplicate.
    * @returns {Promise<void>}
    */
   const handleSave = async () => {
@@ -115,13 +131,22 @@ function AddLinkContent() {
       showSnackbar("Please enter a URL.", "error");
       return;
     }
+    const templateError = validateWildcardTemplate(linkFrom, linkTo);
+    if (templateError) {
+      showSnackbar(templateError, "error");
+      return;
+    }
 
     try {
       const configs = await getConfig();
       const duplicate = findDuplicateEntry(configs, linkFrom);
 
       if (duplicate) {
-        setDuplicateDialog({ open: true, index: duplicate.index, oldTo: duplicate.entry.to });
+        setDuplicateDialog({
+          open: true,
+          index: duplicate.index,
+          oldTo: duplicate.entry.to,
+        });
         return;
       }
 
@@ -186,7 +211,9 @@ function AddLinkContent() {
    * @returns {void}
    */
   const navigateToOptions = () => {
-    chrome.tabs.create({ url: chrome.runtime.getURL("pages/options/options.html") });
+    chrome.tabs.create({
+      url: chrome.runtime.getURL("pages/options/options.html"),
+    });
   };
 
   /**
@@ -194,7 +221,9 @@ function AddLinkContent() {
    * @returns {void}
    */
   const openInNewTab = () => {
-    chrome.tabs.create({ url: chrome.runtime.getURL("pages/addlink/addlink.html") });
+    chrome.tabs.create({
+      url: chrome.runtime.getURL("pages/addlink/addlink.html"),
+    });
   };
 
   /**
@@ -275,6 +304,7 @@ function AddLinkContent() {
             onChange={(e) => setLinkFrom(e.target.value)}
             onBlur={handleFromBlur}
             placeholder={ALIAS_PLACEHOLDER}
+            helperText={ALIAS_HELPER_TEXT}
             sx={{ mb: 2 }}
             required
             autoFocus

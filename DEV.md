@@ -83,15 +83,15 @@ This command rewrites expected snapshots; it does not prove the new output is co
 
 Use related files for the area being changed:
 
-| Area                              | Test entry points                                                                                                        |
-| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| Redirects and storage             | `tests/background.test.js`, `tests/configUtils.test.js`, `tests/storage.test.js`                                         |
-| Sync and settings                 | `tests/SyncDialog.test.jsx`, `tests/Options.test.jsx`, `tests/Options.production.test.jsx`, `tests/exportImport.test.js` |
-| Bookmark staging and custom rules | `tests/bookmarkUtils.test.js`, `tests/managedFolderUtils.test.js`, `tests/genericBookmarkRuleUtils.test.js`              |
-| Formatter and selection handoff   | `tests/rawFormatter.test.js`, `tests/formatDetect.test.js`, `tests/selectionViewer.test.js`, `tests/textview.test.js`    |
-| Preview frames and downloads      | `tests/mdview.test.js`, `tests/jsonview.test.js`, `tests/downloadUtils.test.js`                                          |
-| Source manifest version patching  | `tests/manifestVersion.test.js`                                                                                          |
-| Local diagnostics                 | `tests/diagnostics.test.js`, `tests/DiagnosticsDialog.test.jsx`, `tests/background.test.js`                              |
+| Area                              | Test entry points                                                                                                                                  |
+| --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Redirects and storage             | `tests/background.test.js`, `tests/configUtils.test.js`, `tests/configAnalysis.test.js`, `tests/storage.test.js`                                   |
+| Sync and settings                 | `tests/AddLink.test.jsx`, `tests/SyncDialog.test.jsx`, `tests/Options.test.jsx`, `tests/Options.production.test.jsx`, `tests/exportImport.test.js` |
+| Bookmark staging and custom rules | `tests/bookmarkUtils.test.js`, `tests/managedFolderUtils.test.js`, `tests/genericBookmarkRuleUtils.test.js`                                        |
+| Formatter and selection handoff   | `tests/rawFormatter.test.js`, `tests/formatDetect.test.js`, `tests/selectionViewer.test.js`, `tests/textview.test.js`                              |
+| Preview frames and downloads      | `tests/mdview.test.js`, `tests/jsonview.test.js`, `tests/downloadUtils.test.js`                                                                    |
+| Source manifest version patching  | `tests/manifestVersion.test.js`                                                                                                                    |
+| Local diagnostics                 | `tests/diagnostics.test.js`, `tests/DiagnosticsDialog.test.jsx`, `tests/background.test.js`                                                        |
 
 The production Options test builds an in-memory bundle and exercises open/edit/save in JSDOM. Keep it when changing `EditorModule.default ?? EditorModule` in `src/pages/options/Options.jsx` or bundler interop. `.vscode/launch.json` provides run-all, debug-current-test, and watch-build configurations.
 

@@ -99,6 +99,15 @@ describe("storage", () => {
       expect(storageData.jsonConfig).toEqual([1, 2]);
     });
 
+    it("rejects wildcard templates with missing captures before persisting", async () => {
+      const existing = [{ from: "keep", to: "https://keep.example.com" }];
+      storageData.jsonConfig = existing;
+      await expect(
+        storage.setConfig(JSON.stringify([{ from: "gh/path/*repo", to: "https://github.com/$2" }])),
+      ).rejects.toMatch(/Config entry 1: Destination reference \$2 has no matching wildcard/);
+      expect(storageData.jsonConfig).toEqual(existing);
+    });
+
     it("rejects on invalid JSON", async () => {
       await expect(storage.setConfig("not json")).rejects.toMatch(/Invalid JSON/);
     });

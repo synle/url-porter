@@ -108,8 +108,49 @@ describe("AddLink", () => {
     const submit = screen.getByRole("button", { name: /^Add Link$/i });
     fireEvent.click(submit);
     await waitFor(() =>
-      expect(chrome.runtime.sendMessage).toHaveBeenCalledWith({ type: "Myevent.updateConfig" }),
+      expect(chrome.runtime.sendMessage).toHaveBeenCalledWith({
+        type: "Myevent.updateConfig",
+      }),
     );
+  });
+
+  it("saves wildcard route captures in the alias and destination fields", async () => {
+    storageData.jsonConfig = [];
+    render(<AddLink />);
+    await screen.findByRole("heading", { name: /Add Link/i });
+    const inputs = await screen.findAllByRole("textbox");
+    fireEvent.change(inputs[0], {
+      target: { value: "gh/acme_context/*repo/*pr" },
+    });
+    fireEvent.change(inputs[1], {
+      target: { value: "https://github.com/acme/$1/pull/$2" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^Add Link$/i }));
+
+    await waitFor(() =>
+      expect(storageData.jsonConfig).toEqual([
+        {
+          from: "||gh/acme_context/*repo/*pr^",
+          to: "https://github.com/acme/$1/pull/$2",
+        },
+      ]),
+    );
+  });
+
+  it("rejects a wildcard destination reference without a matching capture", async () => {
+    storageData.jsonConfig = [];
+    render(<AddLink />);
+    await screen.findByRole("heading", { name: /Add Link/i });
+    const inputs = await screen.findAllByRole("textbox");
+    fireEvent.change(inputs[0], { target: { value: "gh/path/*repo" } });
+    fireEvent.change(inputs[1], { target: { value: "https://github.com/$2" } });
+    fireEvent.submit(inputs[0].closest("form"));
+
+    expect(await screen.findByText(/no matching wildcard/i)).toBeTruthy();
+    expect(storageData.jsonConfig).toEqual([]);
+    expect(chrome.runtime.sendMessage).not.toHaveBeenCalledWith({
+      type: "Myevent.updateConfig",
+    });
   });
 
   it("shows duplicate dialog when alias already exists", async () => {
@@ -134,7 +175,9 @@ describe("AddLink", () => {
     await screen.findByText("Duplicate Alias");
     fireEvent.click(screen.getByRole("button", { name: /Update Existing Link/i }));
     await waitFor(() =>
-      expect(chrome.runtime.sendMessage).toHaveBeenCalledWith({ type: "Myevent.updateConfig" }),
+      expect(chrome.runtime.sendMessage).toHaveBeenCalledWith({
+        type: "Myevent.updateConfig",
+      }),
     );
   });
 
@@ -148,7 +191,9 @@ describe("AddLink", () => {
     const form = inputs[0].closest("form");
     fireEvent.submit(form);
     // No update message should be sent without a valid alias.
-    expect(chrome.runtime.sendMessage).not.toHaveBeenCalledWith({ type: "Myevent.updateConfig" });
+    expect(chrome.runtime.sendMessage).not.toHaveBeenCalledWith({
+      type: "Myevent.updateConfig",
+    });
   });
 
   it("shows error when URL is missing", async () => {
@@ -159,7 +204,9 @@ describe("AddLink", () => {
     fireEvent.change(inputs[1], { target: { value: "" } });
     const form = inputs[0].closest("form");
     fireEvent.submit(form);
-    expect(chrome.runtime.sendMessage).not.toHaveBeenCalledWith({ type: "Myevent.updateConfig" });
+    expect(chrome.runtime.sendMessage).not.toHaveBeenCalledWith({
+      type: "Myevent.updateConfig",
+    });
   });
 
   it("calls window.close when Cancel clicked", async () => {

@@ -5,7 +5,13 @@
  * Used by the Options page for on-demand health checks.
  */
 
-import { normalizeEntry, normalizeFrom, stripAlias } from "./configUtils.js";
+import {
+  hasWildcardTemplate,
+  normalizeEntry,
+  normalizeEntryForRedirect,
+  normalizeFrom,
+  stripAlias,
+} from "./configUtils.js";
 
 /**
  * @typedef {Object} BrokenLinkResult
@@ -17,8 +23,8 @@ import { normalizeEntry, normalizeFrom, stripAlias } from "./configUtils.js";
  */
 
 /**
- * Check all config entry destination URLs for broken links using HEAD requests.
- * Calls onProgress after each URL is checked.
+ * Check static config destinations for broken links using HEAD requests.
+ * Skip wildcard templates because they do not resolve to one URL; report progress for each entry.
  *
  * @param {import('./configUtils.js').RawConfigEntry[]} entries - Config entries to check
  * @param {(checked: number, total: number) => void} [onProgress] - Progress callback
@@ -32,6 +38,7 @@ export async function checkBrokenLinks(entries, onProgress) {
   // Build a set of known aliases so we can skip short links that redirect to another alias
   const aliasSet = new Set();
   for (const { entry } of normalized) {
+    if (hasWildcardTemplate(entry.from, entry.to)) continue;
     const key = stripAlias(normalizeFrom(entry.from)).toLowerCase();
     if (key) aliasSet.add(key);
   }
@@ -40,6 +47,12 @@ export async function checkBrokenLinks(entries, onProgress) {
   let checked = 0;
 
   for (const { entry, index } of normalized) {
+    if (hasWildcardTemplate(entry.from, entry.to)) {
+      checked++;
+      if (onProgress) onProgress(checked, normalized.length);
+      continue;
+    }
+
     const url = entry.to;
     if (!url || (!url.startsWith("http://") && !url.startsWith("https://"))) {
       checked++;
@@ -63,7 +76,13 @@ export async function checkBrokenLinks(entries, onProgress) {
       // no-cors returns opaque responses (status 0) for most cross-origin URLs — treat as OK.
       // Only flag HTTP 404 since that clearly means the page doesn't exist.
       if (res.status === 404) {
-        broken.push({ index, from: entry.from, to: url, status: res.status, error: "HTTP 404" });
+        broken.push({
+          index,
+          from: entry.from,
+          to: url,
+          status: res.status,
+          error: "HTTP 404",
+        });
       }
     } catch {
       // fetch throws for CORS blocks, DNS failures, timeouts, connection refused, etc.
@@ -94,20 +113,20 @@ export async function checkBrokenLinks(entries, onProgress) {
 export function findDuplicateAliases(entries) {
   if (!Array.isArray(entries)) return [];
 
-  /** @type {Map<string, Array<{index: number, from: string, to: string}>>} */
+  /** @type {Map<string, {alias: string, entries: Array<{index: number, from: string, to: string}>}>} */
   const groups = new Map();
 
   entries.forEach((raw, index) => {
     const entry = normalizeEntry(raw);
     if (!entry) return;
-    const key = stripAlias(normalizeFrom(entry.from)).toLowerCase();
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push({ index, from: entry.from, to: entry.to });
+    const alias = stripAlias(normalizeFrom(entry.from)).toLowerCase();
+    const compiled = normalizeEntryForRedirect(entry);
+    const key = compiled?.regexFilter || alias;
+    if (!groups.has(key)) groups.set(key, { alias, entries: [] });
+    groups.get(key).entries.push({ index, from: entry.from, to: entry.to });
   });
 
-  return Array.from(groups.entries())
-    .filter(([, group]) => group.length > 1)
-    .map(([alias, group]) => ({ alias, entries: group }));
+  return Array.from(groups.values()).filter((group) => group.entries.length > 1);
 }
 
 /**
@@ -119,7 +138,7 @@ export function findDuplicateAliases(entries) {
  */
 
 /**
- * Find entries whose `to` value matches another entry's alias, forming redirect chains.
+ * Find static entries whose `to` value matches another static alias, forming redirect chains. Wildcard templates are excluded.
  *
  * @param {import('./configUtils.js').RawConfigEntry[]} entries - Config entries to analyze
  * @returns {RedirectChain[]} Entries that chain through other aliases
@@ -133,7 +152,7 @@ export function findRedirectChains(entries) {
 
   entries.forEach((raw, index) => {
     const entry = normalizeEntry(raw);
-    if (!entry) return;
+    if (!entry || hasWildcardTemplate(entry.from, entry.to)) return;
     const key = stripAlias(normalizeFrom(entry.from)).toLowerCase();
     aliasMap.set(key, { from: entry.from, to: entry.to, index });
     normalized.push({ ...entry, index, key });
@@ -142,6 +161,7 @@ export function findRedirectChains(entries) {
   const chains = [];
 
   for (const item of normalized) {
+    if (hasWildcardTemplate(item.from, item.to)) continue;
     const toStripped = item.to
       .replace(/^https?:\/\//, "")
       .replace(/\/$/, "")
@@ -178,10 +198,9 @@ export function findRedirectChains(entries) {
  */
 
 /**
- * Find pairs of aliases where one is a prefix of another,
- * which could cause unexpected matching with declarativeNetRequest.
- * Only prefix matches matter because the urlFilter pattern uses `||` (domain start anchor)
- * and `^` (separator/end), so `||fi^` won't match `googlefi` but could match `fi.something`.
+ * Find pairs of literal aliases where one is a prefix of another, which could cause unexpected URL-filter matches.
+ * Wildcard templates are excluded because this check does not compare regex route intersections.
+ * The `||` and `^` anchors mean `||fi^` will not match `googlefi` but could match `fi.something`.
  *
  * @param {import('./configUtils.js').RawConfigEntry[]} entries - Config entries to analyze
  * @returns {OverlapPair[]} Pairs of overlapping aliases
@@ -192,8 +211,11 @@ export function findOverlappingAliases(entries) {
   const items = entries
     .map((raw, index) => {
       const entry = normalizeEntry(raw);
-      if (!entry) return null;
-      return { index, alias: stripAlias(normalizeFrom(entry.from)).toLowerCase() };
+      if (!entry || hasWildcardTemplate(entry.from, entry.to)) return null;
+      return {
+        index,
+        alias: stripAlias(normalizeFrom(entry.from)).toLowerCase(),
+      };
     })
     .filter(Boolean);
 
@@ -206,9 +228,19 @@ export function findOverlappingAliases(entries) {
       // Only flag prefix matches — the urlFilter `||alias^` anchors at domain start,
       // so only a prefix of a longer alias can cause unexpected matching.
       if (b.alias.startsWith(a.alias)) {
-        overlaps.push({ indexA: a.index, indexB: b.index, aliasA: a.alias, aliasB: b.alias });
+        overlaps.push({
+          indexA: a.index,
+          indexB: b.index,
+          aliasA: a.alias,
+          aliasB: b.alias,
+        });
       } else if (a.alias.startsWith(b.alias)) {
-        overlaps.push({ indexA: b.index, indexB: a.index, aliasA: b.alias, aliasB: a.alias });
+        overlaps.push({
+          indexA: b.index,
+          indexB: a.index,
+          aliasA: b.alias,
+          aliasB: a.alias,
+        });
       }
     }
   }
