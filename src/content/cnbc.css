@@ -1,0 +1,15 @@
+/** Custom styles for CNBC article pages. */
+.ArticleBody-extraData {
+  display: block !important;
+}
+
+.ArticleBody-extraData,
+.xyz-data {
+  display: block !important;
+  line-height: 2rem !important;
+  font-size: 1.25rem !important;
+}
+
+.ArticleGate-proGate {
+  display: none !important;
+}
