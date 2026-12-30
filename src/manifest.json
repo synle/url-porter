@@ -46,6 +46,10 @@
       "js": ["content/keep.js"]
     },
     {
+      "matches": ["https://www.cnbc.com/*"],
+      "css": ["content/cnbc.css"]
+    },
+    {
       "matches": ["https://synle.github.io/fav/*"],
       "js": ["content/fav.js"]
     },

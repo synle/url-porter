@@ -94,6 +94,7 @@ History is recorded by editing flows through `historyUtils.js`, not automaticall
 
 - `content-utils.js` supplies error-page detection and staggered reload to GitHub, Azure, and Jira status scripts.
 - `keep.js` / `keep.css` add Markdown preview in Keep note modals.
+- `cnbc.css` applies CNBC-specific article display fixes on `www.cnbc.com`.
 - `fav.js` requests nested managed bookmarks through `Myevent.getBookmarks` for the configured bookmark-export page.
 - `format-detect.js` precedes `raw-formatter.js` on all URLs. These classic scripts expose `UrlPorterFormat` and `UrlPorterRawFormatter` for reuse.
 
