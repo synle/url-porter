@@ -77,7 +77,10 @@ Full config format (Advanced Mode, export, import):
       "from": "gh/acme_context/*repo/*pr",
       "to": "https://github.com/acme/$1/pull/$2"
     },
-    ["google", "google.com"]
+    ["google", "google.com"],
+    { "from": "ip", "to": "https://browserleaks.com/dns" },
+    { "from": "1337x", "to": "https://www.1337x.to/" },
+    { "from": "ext", "to": "https://ext.to/" }
   ],
   "bookmarkRules": [],
   "bookmarkFolderName": "url-porter",
